@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<!--
+  The printed daily progress report. Rendered by DprPdfService through openhtmltopdf, which
+  needs well-formed XHTML — every tag closes, and nothing relies on the browser's tolerance.
+
+  Every figure on this page comes from the report's frozen columns. Nothing here computes,
+  and nothing here reads today's records: the whole point of the snapshot is that the PDF
+  issued on the 3rd still says what it said on the 3rd.
+-->
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head>
+    <meta charset="utf-8" />
+    <title th:text="'DPR ' + ${dpr.dprNumber()}">Daily Progress Report</title>
+    <style>
+        @page { size: A4; margin: 14mm 12mm; }
+        body { font-family: Helvetica, Arial, sans-serif; font-size: 9pt; color: #111; }
+        h1 { font-size: 14pt; margin: 0; }
+        h2 { font-size: 10pt; margin: 12px 0 4px; border-bottom: 1px solid #999;
+             padding-bottom: 2px; text-transform: uppercase; letter-spacing: 0.04em; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { border: 1px solid #bbb; padding: 3px 5px; text-align: left;
+                 vertical-align: top; }
+        th { background: #eee; font-weight: bold; }
+        td.num, th.num { text-align: right; }
+        .head td { border: none; padding: 0; }
+        .meta { font-size: 8.5pt; color: #444; }
+        .rollup th { background: #f6f6f6; }
+        .rollup td.total { font-weight: bold; }
+        .note { font-size: 8pt; color: #555; margin-top: 3px; }
+        /* Boxed and darker than an ordinary note: it is the one line on the page that says
+           the page is not the whole report, and a reader who skims past it is the failure
+           the option was allowed on condition of avoiding. */
+        .omitted { border: 0.4mm solid #333; color: #222; padding: 2mm; margin-top: 6mm; }
+        .narrative td { height: 34px; }
+        .sign { margin-top: 18px; }
+        .sign td { border: none; padding-top: 6px; }
+        .sign .line { border-top: 1px solid #444; padding-top: 3px; width: 58mm; }
+        /* One fixed box for every signature, empty or not, so the lines never move. */
+        .sign .signature { height: 14mm; width: 42mm; }
+        .sign .signature img { height: 14mm; width: 42mm; display: block; }
+        .draft { color: #b00; font-weight: bold; }
+        .empty { color: #777; font-style: italic; }
+        /*
+          The lost day, declared rather than implied. A reader flicking through a month of
+          reports has to be able to tell "the site did not work" from "somebody filled this in
+          badly" at a glance, and a page of dashes does not do that.
+        */
+        .stopped { border: 2px solid #111; padding: 6px 8px; margin: 10px 0 4px; }
+        .stopped .why { font-size: 12pt; font-weight: bold; }
+        .stopped .said { margin-top: 3px; }
+    </style>
+</head>
+<body>
+
+<table class="head">
+    <tr>
+        <td>
+            <h1>Daily Progress Report</h1>
+            <div class="meta">
+                <span th:text="${projectName}">Project</span> ·
+                <span th:text="${dpr.siteName()}">Site</span>
+            </div>
+        </td>
+        <td style="text-align: right;">
+            <div><strong th:text="${dpr.dprNumber()}">DPR-2025-0001</strong></div>
+            <div class="meta" th:text="${reportDate}">01 Jan 2025</div>
+            <div class="meta" th:text="'Status: ' + ${dpr.workflowStatus()}">Status</div>
+            <div class="draft" th:if="${draft}">DRAFT — figures not final</div>
+        </td>
+    </tr>
+</table>
+
+<!--
+  A day the site did not work. The cause comes first, above everything, because it is the
+  whole content of the report: nothing was built, so there is nothing else for the page to
+  say, and this box is what the department reads when time is claimed for the day.
+-->
+<div class="stopped" th:if="${!dpr.siteOperational()}">
+    <div class="why">
+        Site not operational —
+        <span th:text="${dpr.nonOperationalCause().label()}">Weather</span>
+    </div>
+    <div class="said" th:if="${dpr.nonOperationalNote()} != null"
+         th:text="${dpr.nonOperationalNote()}">note</div>
+</div>
+
+<h2>Conditions</h2>
+<table>
+    <tr>
+        <th>Weather</th>
+        <td th:text="${dpr.weather()} ?: '—'">—</td>
+        <th>Temperature</th>
+        <td th:text="${dpr.temperatureC()} != null ? ${dpr.temperatureC()} + ' °C' : '—'">—</td>
+        <th>Working hours lost</th>
+        <td th:text="${dpr.workingHoursLost()}">0</td>
+    </tr>
+</table>
+
+<!--
+  Work done and plant, printed only for a day the site worked. On a lost day these are two
+  headings over "none recorded", which reads as a report somebody abandoned rather than as
+  the answer the box above already gave. Labour and the day's cost are not suppressed with
+  them: a watchman was still paid and a hire charge still ran, and those figures are real.
+-->
+<div th:if="${dpr.siteOperational()}">
+
+<div th:if="${showWORK}">
+<h2>Work done</h2>
+<table th:if="${!dpr.workItems().isEmpty()}">
+    <tr>
+        <th style="width: 16mm;">BOQ</th>
+        <th>Activity</th>
+        <th style="width: 28mm;">Location</th>
+        <th class="num" style="width: 22mm;">Quantity</th>
+        <th style="width: 34mm;">Remarks</th>
+    </tr>
+    <tr th:each="line : ${dpr.workItems()}">
+        <td th:text="${line.itemNumber()} ?: '—'">—</td>
+        <td th:text="${line.activity()}">Activity</td>
+        <td th:text="${line.workLocation()} ?: '—'">—</td>
+        <!--
+          A dash rather than a zero where nothing was measured. "Shuttering struck" is real
+          work that measures against no contract line, and printing 0.00 beside it reads as a
+          claim of nothing done.
+        -->
+        <td class="num" th:text="${line.measured()} ? ${line.quantity()} : '—'">—</td>
+        <td th:text="${line.remarks()} ?: '—'">—</td>
+    </tr>
+</table>
+<p class="empty" th:if="${dpr.workItems().isEmpty()}">No work items recorded.</p>
+</div>
+
+<div th:if="${showLABOUR}">
+<h2>Labour on site</h2>
+<table th:if="${!dpr.labour().isEmpty()}">
+    <tr>
+        <th>Trade</th>
+        <!--
+          Where the men came from. "Direct" is our own muster roll; "External" is a gang
+          counted at the gate, whose hours carry no wage. The two kinds print as one list
+          because that is how the day is read, and the column is what keeps them apart.
+        -->
+        <th>Source</th>
+        <th class="num" style="width: 20mm;">Men</th>
+        <th class="num" style="width: 26mm;">Regular hrs</th>
+        <th class="num" style="width: 26mm;">Overtime hrs</th>
+    </tr>
+    <tr th:each="line : ${dpr.labour()}">
+        <td th:text="${line.skillCategoryName()} ?: 'Unclassified'">Trade</td>
+        <td th:text="${line.labourSupplierName() ?: (line.outsourced() ? 'External' : 'Direct')}">Source</td>
+        <td class="num" th:text="${line.headCount()}">0</td>
+        <td class="num" th:text="${line.regularHours()}">0</td>
+        <td class="num" th:text="${line.overtimeHours()}">0</td>
+    </tr>
+    <!--
+      Three rows, and the order is the argument. The muster roll's total and the suppliers'
+      count are each their own line because only one of them has a wage behind it; the men
+      total under them is what the department asks the site — how many men stood here — and
+      it is a head count and nothing else.
+
+      The hours are not added with them. A man-hour on the muster has a rate behind it and
+      one at the gate has none, so a single hours figure would put a wage bill over men who
+      are somebody else's to pay. That is why the total row's hour columns are dashes.
+    -->
+    <tr>
+        <th colspan="2">Total (muster roll)</th>
+        <th class="num" th:text="${dpr.labourPresentCount()}">0</th>
+        <th class="num" th:text="${dpr.labourRegularHours()}">0</th>
+        <th class="num" th:text="${dpr.labourOvertimeHours()}">0</th>
+    </tr>
+    <tr th:if="${dpr.outsourcedHeadCount() > 0}">
+        <th colspan="2">External labour (counted, unpriced)</th>
+        <th class="num" th:text="${dpr.outsourcedHeadCount()}">0</th>
+        <th class="num" th:text="${dpr.outsourcedManHours()}">0</th>
+        <th class="num">—</th>
+    </tr>
+    <!--
+      Only drawn when a supplier sent somebody. With no external men it would repeat the
+      muster roll's total one line lower, and a figure printed twice is one a reader starts
+      checking against itself.
+    -->
+    <tr th:if="${dpr.outsourcedHeadCount() > 0}">
+        <th colspan="2">Men on site</th>
+        <th class="num" th:text="${dpr.menOnSite()}">0</th>
+        <th class="num">—</th>
+        <th class="num">—</th>
+    </tr>
+</table>
+<p class="empty" th:if="${dpr.labour().isEmpty()}">No attendance recorded for this day.</p>
+</div>
+
+<div th:if="${showPLANT}">
+<h2>Plant and machinery</h2>
+<table th:if="${!dpr.machinery().isEmpty()}">
+    <tr>
+        <th>Machine</th>
+        <th class="num" style="width: 14mm;">Number</th>
+        <th class="num" style="width: 20mm;">Hours run</th>
+        <th class="num" style="width: 20mm;">Hours idle</th>
+        <!--
+          The rate and what it comes to. Printed only where somebody put a rate on: an
+          unpriced machine shows a dash rather than a zero, because nobody said it was free.
+          Idle hours stay in their own column and are not charged at the running rate —
+          standby is agreed separately, and charging it here would invent the figure this
+          report spent a version refusing to invent.
+        -->
+        <th class="num" style="width: 24mm;">Rate</th>
+        <th class="num" style="width: 24mm;">Amount</th>
+        <th style="width: 32mm;">Remarks</th>
+    </tr>
+    <tr th:each="plant : ${dpr.machinery()}">
+        <td th:text="${plant.machineryName()}">Machine</td>
+        <td class="num" th:text="${plant.count()}">1</td>
+        <td class="num" th:text="${plant.hoursUsed()} ?: '—'">—</td>
+        <td class="num" th:text="${plant.idleHours()} ?: '—'">—</td>
+        <td class="num" th:text="${plant.hireRate() == null} ? '—' :
+                ${plant.hireRate()} + ' / ' + ${plant.rateBasis()}">—</td>
+        <td class="num" th:text="${plant.hireAmount()} ?: '—'">—</td>
+        <td th:text="${plant.remarks()} ?: '—'">—</td>
+    </tr>
+</table>
+<p class="empty" th:if="${dpr.machinery().isEmpty()}">No plant recorded.</p>
+</div>
+
+</div>
+
+<div th:if="${showMATERIAL}">
+<h2>Material in and out</h2>
+<!--
+  The one table on this sheet that is not the report's frozen snapshot, and it says so in the
+  line under the heading. The store books a delivery when the lorry arrives, which is
+  regularly after the report has been verified — a load at half past nine at night against a
+  report signed at six. The store's ledger is the authority on what moved and the report never
+  was, so this prints the ledger's answer as it stands at the moment of download and stamps
+  that moment. The cost roll-up below stays frozen, because that is what the report claimed
+  when it was signed; where the two differ, the difference is a late delivery.
+-->
+<p class="note" th:if="${material != null}">
+    From the store's ledger as it stands at <span th:text="${materialTakenAt}">—</span>, not
+    from the report's frozen figures. A delivery booked after the report was signed appears
+    here and not in the day's cost below.
+</p>
+<table th:if="${material != null and !material.materials().isEmpty()}">
+    <tr>
+        <th>Material</th>
+        <th style="width: 16mm;">Unit</th>
+        <th class="num" style="width: 22mm;">Received</th>
+        <th class="num" style="width: 26mm;">Value</th>
+        <th class="num" style="width: 22mm;">Issued</th>
+        <th class="num" style="width: 26mm;">Value</th>
+    </tr>
+    <tr th:each="row : ${material.materials()}">
+        <td th:text="${row.materialName()} ?: ${row.materialCode()}">Material</td>
+        <td th:text="${row.baseUnitCode()} ?: '—'">—</td>
+        <td class="num" th:text="${row.receivedQty()} ?: '—'">—</td>
+        <td class="num" th:text="${row.receivedValue()} ?: '—'">—</td>
+        <td class="num" th:text="${row.consumedQty()} ?: '—'">—</td>
+        <td class="num" th:text="${row.consumedValue()} ?: '—'">—</td>
+    </tr>
+    <tr>
+        <th colspan="3">Total</th>
+        <td class="num total" th:text="${material.receivedValue()}">0</td>
+        <td class="num"></td>
+        <td class="num total" th:text="${material.consumedValue()}">0</td>
+    </tr>
+</table>
+<p class="empty" th:if="${material == null or material.materials().isEmpty()}">
+    No material moved in or out of this site's stores on this day.
+</p>
+<p class="note" th:if="${material != null and !material.materials().isEmpty()}">
+    <span th:text="${material.receiptCount()}">0</span> delivery/deliveries and
+    <span th:text="${material.issueCount()}">0</span> issue(s). Received material is
+    inventory, not cost — it is costed when it is issued to the work face.
+</p>
+</div>
+
+<div th:if="${showCOST}">
+<h2>What the day cost</h2>
+<!--
+  Four rows, three of which add up, and one that deliberately does not join the total.
+  Material received is inventory: it becomes cost when it is issued, and adding it here would
+  count the same cement twice (docs/02, docs/09).
+-->
+<table class="rollup">
+    <tr>
+        <th>Labour</th>
+        <td class="num" th:text="${dpr.labourCost()} ?: '—'">—</td>
+        <th>Material consumed</th>
+        <td class="num" th:text="${dpr.materialConsumedValue()} ?: '—'">—</td>
+        <th>Other cost incurred</th>
+        <td class="num" th:text="${dpr.expenseAmount()} ?: '—'">—</td>
+        <th>Total</th>
+        <td class="num total" th:text="${dpr.dayCost()}">0</td>
+    </tr>
+    <tr>
+        <th>Material received into store</th>
+        <td class="num" th:text="${dpr.materialReceivedValue()} ?: '—'">—</td>
+        <td colspan="6" class="note">
+            Received material is inventory, not cost — it is costed when it is issued to the
+            work face, so it is shown here and left out of the total.
+        </td>
+    </tr>
+</table>
+</div>
+
+<div th:if="${showOBSERVATIONS}">
+<h2 th:if="${dpr.siteOperational()}">Observations</h2>
+<!--
+  Two rows on a form that used to have seven. The five that went were a summary of work the
+  rows above already list, and four boxes of prose the site was asked for every evening and
+  filled with "nil" — a form that asks more than it needs teaches the man filling it that
+  nothing on it is worth reading. What is left is the two the office cannot get anywhere
+  else: an instruction the department gave on site, and what the site intends to do next.
+
+  The five are still printed when a report carries them, and no report written from here on
+  will. They belong to the ones already signed, and what was signed does not change because
+  the form did.
+-->
+<table class="narrative" th:if="${dpr.siteOperational()}">
+    <tr th:if="${dpr.workSummary()} != null">
+        <th style="width: 34mm;">Summary of work</th>
+        <td th:text="${dpr.workSummary()}">—</td>
+    </tr>
+    <tr th:if="${dpr.delays()} != null">
+        <th style="width: 34mm;">Delays</th>
+        <td th:text="${dpr.delays()}">—</td>
+    </tr>
+    <tr th:if="${dpr.safetyObservations()} != null">
+        <th style="width: 34mm;">Safety</th>
+        <td th:text="${dpr.safetyObservations()}">—</td>
+    </tr>
+    <tr th:if="${dpr.qualityObservations()} != null">
+        <th style="width: 34mm;">Quality</th>
+        <td th:text="${dpr.qualityObservations()}">—</td>
+    </tr>
+    <tr th:if="${dpr.managementAttention()} != null">
+        <th style="width: 34mm;">Needs management attention</th>
+        <td th:text="${dpr.managementAttention()}">—</td>
+    </tr>
+    <tr>
+        <th style="width: 34mm;">Instructions received from the department</th>
+        <td th:text="${dpr.instructionsReceived()} ?: '—'">—</td>
+    </tr>
+    <tr>
+        <th style="width: 34mm;">Plan for tomorrow</th>
+        <td th:text="${dpr.nextDayPlan()} ?: '—'">—</td>
+    </tr>
+</table>
+</div>
+
+<div th:if="${showPHOTOS}">
+<h2>Photographs</h2>
+<table th:if="${!dpr.photos().isEmpty()}">
+    <tr>
+        <th style="width: 10mm;">#</th>
+        <th>Caption</th>
+        <th style="width: 44mm;">File</th>
+    </tr>
+    <tr th:each="photo, iter : ${dpr.photos()}">
+        <td th:text="${iter.count}">1</td>
+        <td th:text="${photo.caption()} ?: '—'">—</td>
+        <td th:text="${photo.fileName()} ?: '—'">—</td>
+    </tr>
+</table>
+<p class="empty" th:if="${dpr.photos().isEmpty()}">No photographs attached.</p>
+</div>
+
+<table class="sign">
+    <tr>
+        <td>
+            <div class="signature">
+                <img th:if="${preparedBySignature}" th:src="${preparedBySignature}" alt="" />
+            </div>
+            <div class="line">
+                Prepared by
+                <span th:text="${dpr.preparedByName()} ?: '—'">—</span>
+            </div>
+            <div class="meta" th:text="${submittedAt} ?: 'not yet submitted'">—</div>
+        </td>
+        <td>
+            <div class="signature">
+                <img th:if="${verifiedBySignature}" th:src="${verifiedBySignature}" alt="" />
+            </div>
+            <div class="line">
+                Verified by
+                <span th:text="${dpr.verifiedByName()} ?: '—'">—</span>
+            </div>
+            <div class="meta" th:text="${verifiedAt} ?: 'not yet verified'">—</div>
+        </td>
+    </tr>
+</table>
+
+<p class="note" th:if="${dpr.rejectionReason()} != null">
+    Returned to the preparer:
+    <span th:text="${dpr.rejectionReason()}">reason</span>
+</p>
+
+<!--
+  What this copy leaves out, named. The whole reason a reader may be given a shortened form at
+  all is that this line exists: a sheet with no plant table and nothing saying so reads as a
+  site that had no plant, and the department would be right to treat that as the report's
+  answer. Printed below the signatures, because it is a fact about the paper rather than about
+  the day.
+-->
+<p class="note omitted" th:if="${!omitted.isEmpty()}">
+    This copy is an extract. Left out:
+    <span th:text="${#strings.listJoin(omitted, ', ')}">Photographs</span>.
+    The full report is on file.
+</p>
+
+</body>
+</html>
